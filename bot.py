@@ -263,6 +263,7 @@ def apply_changes(
                 "codigo": r["codigo"],
                 "producto": r["producto"],
                 "cantidad": cant,
+                "stock_anterior": anterior,
                 "stock_nuevo": nuevo,
                 "origen": origen,
             }
@@ -270,7 +271,7 @@ def apply_changes(
         resumen.append(
             f"• `{r['codigo']}` ({r['marca']} {r['producto']}): {anterior} → *{nuevo}* ({detalle})"
         )
-        minimo = to_int(r.get("minimo", 2), default=2)
+        minimo = to_int(r.get("minimo", 4), default=4)
         if nuevo == 0:
             alertas.append(
                 f"🔴 SIN STOCK: `{r['codigo']}` {r['marca']} {r['producto']} (0 {r['unidad'].lower()})"
@@ -334,17 +335,17 @@ def build_stock_card_png(stock: list[dict[str, Any]]) -> io.BytesIO:
     ROW_BORDER = "#E2E8F0"
     SUMMARY_BG = "#F1F5F9"
     BADGE_RED = "#DC2626"      # 0 -> Sin stock
-    BADGE_AMBER = "#D97706"    # 1 a 2 -> Reponer
-    BADGE_TEAL = "#0F766E"     # > 2 -> OK
+    BADGE_AMBER = "#D97706"    # 1 a 4 -> Reponer
+    BADGE_TEAL = "#0F766E"     # > 4 -> OK
 
     sin_stock = [r for r in stock if to_int(r["actual"]) == 0]
     bajos = [
         r for r in stock
-        if 0 < to_int(r["actual"]) <= to_int(r.get("minimo", 2), 2)
+        if 0 < to_int(r["actual"]) <= to_int(r.get("minimo", 4), 4)
     ]
     ok_items = [
         r for r in stock
-        if to_int(r["actual"]) > to_int(r.get("minimo", 2), 2)
+        if to_int(r["actual"]) > to_int(r.get("minimo", 4), 4)
     ]
 
     def fmt_codes(items: list[dict[str, Any]]) -> str:
@@ -368,8 +369,8 @@ def build_stock_card_png(stock: list[dict[str, Any]]) -> io.BytesIO:
 
     summary_cards = [
         ("Sin stock (0)", f"{len(sin_stock)} productos", fmt_detailed(sin_stock), BADGE_RED, "#FEF2F2", "#FECACA"),
-        ("Stock bajo (1 a 2)", f"{len(bajos)} productos", fmt_detailed(bajos), BADGE_AMBER, "#FFFBEB", "#FDE68A"),
-        ("Stock en orden (> 2)", f"{len(ok_items)} productos", f"Códigos cubiertos: {fmt_codes(ok_items)}", BADGE_TEAL, "#F0FDFA", "#99F6E4"),
+        ("Stock bajo (1 a 4)", f"{len(bajos)} productos", fmt_detailed(bajos), BADGE_AMBER, "#FFFBEB", "#FDE68A"),
+        ("Stock en orden (> 4)", f"{len(ok_items)} productos", f"Códigos cubiertos: {fmt_codes(ok_items)}", BADGE_TEAL, "#F0FDFA", "#99F6E4"),
     ]
 
     # Medir altura del bloque de resumen horizontal (3 tarjetas lado a lado)
@@ -435,7 +436,7 @@ def build_stock_card_png(stock: list[dict[str, Any]]) -> io.BytesIO:
         ry2 = ry1 + ROW_H
 
         actual = to_int(r["actual"])
-        minimo = to_int(r.get("minimo", 2), 2)
+        minimo = to_int(r.get("minimo", 4), 4)
         u_txt = plural_unidad(r["unidad"], actual)
 
         if actual == 0:
@@ -546,7 +547,7 @@ def build_stock_pdf(stock: list[dict[str, Any]]) -> io.BytesIO:
     )
 
     fecha_txt = datetime.now(TZ_AR).strftime("%d/%m/%Y %H:%M hs")
-    bajos = sum(1 for r in stock if to_int(r["actual"]) <= to_int(r.get("minimo", 2), 2))
+    bajos = sum(1 for r in stock if to_int(r["actual"]) <= to_int(r.get("minimo", 4), 4))
 
     story = [
         Paragraph("STOCK DEPÓSITO SANTA FE", title_style),
@@ -573,7 +574,7 @@ def build_stock_pdf(stock: list[dict[str, Any]]) -> io.BytesIO:
 
     for idx, r in enumerate(stock, start=1):
         actual = to_int(r["actual"])
-        minimo = to_int(r.get("minimo", 2), 2)
+        minimo = to_int(r.get("minimo", 4), 4)
         data.append(
             [r["codigo"], r["marca"], r["producto"], r["unidad"], str(actual), str(minimo)]
         )
@@ -598,7 +599,7 @@ def build_stock_pdf(stock: list[dict[str, Any]]) -> io.BytesIO:
     story.append(Spacer(1, 0.4 * cm))
     story.append(
         Paragraph(
-            "Referencias: Rojo = sin stock (0)  |  Amarillo = stock bajo (1 a 2).",
+            "Referencias: Rojo = sin stock (0)  |  Amarillo = stock bajo (1 a 4).",
             sub_style,
         )
     )
@@ -639,11 +640,12 @@ def process_message(
         tg_send_message(
             chat_id,
             "*Bot de Stock - Depósito Santa Fe*\n\n"
-            "• `/stock` — tarjeta visual ejecutiva (0 en rojo, 1–2 en amarillo)\n"
+            "• `/stock` — tarjeta visual ejecutiva (0 en rojo, 1–4 en amarillo)\n"
             "• `/pdf` — planilla completa en PDF imprimible\n"
-            "• `/bajo` — lista rápida de productos en 0 o 1–2\n"
+            "• `/bajo` — lista rápida de productos en 0 o 1–4\n"
             "• `/venta <código o nombre> <cant>` — ej: `/venta PA18 2`\n"
             "• `/compra <código o nombre> <cant>` — ej: `/compra FB3 5`\n"
+            "• `/deshacer` — revierte la última venta, compra o carga de foto\n"
             "• *Foto* con texto `venta`, `compra` o `inventario` → vista previa para confirmar con `/ok` o `/cancelar`",
         )
         return False
@@ -671,11 +673,11 @@ def process_message(
         return False
 
     if cmd == "/bajo":
-        bajos = [r for r in stock if to_int(r["actual"]) <= to_int(r.get("minimo", 2), 2)]
+        bajos = [r for r in stock if to_int(r["actual"]) <= to_int(r.get("minimo", 4), 4)]
         if not bajos:
-            tg_send_message(chat_id, "Todo el stock está en orden (ningún producto en 2 o menos).")
+            tg_send_message(chat_id, "Todo el stock está en orden (ningún producto en 4 o menos).")
         else:
-            lines = ["*Productos sin stock o con 2 o menos:*"]
+            lines = ["*Productos sin stock o con 4 o menos:*"]
             for r in bajos:
                 actual = to_int(r["actual"])
                 icono = "🔴" if actual == 0 else "🟡"
@@ -735,6 +737,52 @@ def process_message(
             return True
         tg_send_message(chat_id, "No había nada pendiente para cancelar.")
         return False
+
+    if cmd in ("/deshacer", "/dehacer"):
+        if not movimientos:
+            tg_send_message(chat_id, "No hay movimientos registrados para deshacer.")
+            return False
+
+        last_fecha = movimientos[-1].get("fecha")
+        a_revertir = [m for m in movimientos if m.get("fecha") == last_fecha]
+        by_code = {r["codigo"].upper(): r for r in stock}
+
+        # Verificar que todos los ítems del último lote puedan revertirse
+        cambios = []
+        for m in a_revertir:
+            cod = str(m.get("codigo", "")).upper()
+            if cod not in by_code:
+                continue
+            r = by_code[cod]
+            actual_ahora = to_int(r["actual"])
+            if "stock_anterior" in m:
+                restaurado = to_int(m["stock_anterior"])
+            elif m.get("tipo") == "VENTA":
+                restaurado = to_int(m.get("stock_nuevo")) + to_int(m.get("cantidad"))
+            elif m.get("tipo") == "COMPRA":
+                restaurado = max(0, to_int(m.get("stock_nuevo")) - to_int(m.get("cantidad")))
+            else:
+                tg_send_message(
+                    chat_id,
+                    "El último movimiento es un inventario antiguo sin stock previo guardado; no se puede deshacer automáticamente.",
+                )
+                return False
+            cambios.append((r, actual_ahora, restaurado, m))
+
+        if not cambios:
+            tg_send_message(chat_id, "No encontré productos válidos para revertir en el último movimiento.")
+            return False
+
+        lines = [f"*Deshecho ({cambios[0][3].get('tipo', 'MOV')}, {last_fecha}):*"]
+        for r, antes, restaurado, m in cambios:
+            r["actual"] = restaurado
+            lines.append(
+                f"• `{r['codigo']}` ({r['marca']} {r['producto']}): {antes} → *{restaurado}*"
+            )
+
+        movimientos[:] = [m for m in movimientos if m.get("fecha") != last_fecha]
+        tg_send_message(chat_id, "\n".join(lines))
+        return True
 
     if msg.get("photo"):
         cap = caption.lower()
