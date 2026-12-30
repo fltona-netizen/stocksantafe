@@ -31,5 +31,16 @@
     "stock_anterior": 4,
     "stock_nuevo": 3,
     "origen": "comando"
+  },
+  {
+    "fecha": "2026-12-30 15:58:00",
+    "usuario": "Tona",
+    "tipo": "VENTA",
+    "codigo": "FB2",
+    "producto": "MEMBRANA CINTA AUTOADH. 0.15 X 10m",
+    "cantidad": 1,
+    "stock_anterior": 11,
+    "stock_nuevo": 10,
+    "origen": "comando"
   }
 ]
